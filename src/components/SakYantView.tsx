@@ -1,26 +1,19 @@
-import { useEffect, useRef, useState } from "react";
-import {
-  YANTRAS, PRECEPTS, ABOUT, REFERRAL, SAKYANT_CREDENTIAL, drawYantra,
-} from "../sakyant";
+import { useEffect, useState } from "react";
+import { PRECEPTS, ABOUT, REFERRAL, SAKYANT_CREDENTIAL } from "../sakyant";
 import { claimCredential, getIdentity, earnedAchievements } from "../lib/identity";
-import { SakYantTryOn } from "./SakYantTryOn";
+import { YantraBook, YantraTryOn } from "./SakYantBook";
 
 /**
- * Sak Yant (សាក់យ័ន្ត) — the Khmer sacred tattoo. Learn what it is and who
- * applies it, browse the best-known yant (each drawn procedurally), preview one
- * on your own skin with the on-device camera, and — the point of it all — find
- * your way to a genuine Khmer master to receive a real, blessed one.
+ * Sak Yant (សាក់យ័ន្ត) the Khmer sacred tattoo. Browse the 22 yantras traced
+ * from the Khmer yantra book, try one on your skin with the on-device camera,
+ * learn what Sak Yant is, and find your way to a genuine Khmer master to
+ * receive a real, blessed one.
  */
-type Mode = "about" | "designs" | "shops";
-const INK = "#2b2018";
+type Mode = "book" | "tryon" | "about" | "shops";
 
 export function SakYantView({ onBackToMap }: { onBackToMap: () => void }) {
-  const [mode, setMode] = useState<Mode>("designs");
-  const [yi, setYi] = useState(0);
-  const [tryOn, setTryOn] = useState(false);
+  const [mode, setMode] = useState<Mode>("book");
   const [earned, setEarned] = useState(false);
-
-  const yant = YANTRAS[yi];
 
   useEffect(() => {
     let live = true;
@@ -39,6 +32,10 @@ export function SakYantView({ onBackToMap }: { onBackToMap: () => void }) {
     }
   }, [mode, earned]);
 
+  const tab = (m: Mode, label: string) => (
+    <button className={mode === m ? "sy-tab on" : "sy-tab"} aria-pressed={mode === m} onClick={() => setMode(m)}>{label}</button>
+  );
+
   return (
     <div className="sakyant">
       <div className="sy-scroll">
@@ -48,38 +45,14 @@ export function SakYantView({ onBackToMap }: { onBackToMap: () => void }) {
         </div>
 
         <div className="sy-tabs">
-          <button className={mode === "designs" ? "sy-tab on" : "sy-tab"} onClick={() => setMode("designs")}>🖋️ Designs</button>
-          <button className={mode === "about" ? "sy-tab on" : "sy-tab"} onClick={() => setMode("about")}>ℹ️ About</button>
-          <button className={mode === "shops" ? "sy-tab on" : "sy-tab"} onClick={() => setMode("shops")}>🪡 Get one for real</button>
+          {tab("book", "📖 Yantra book")}
+          {tab("tryon", "✋ Try on")}
+          {tab("about", "ℹ️ About")}
+          {tab("shops", "🪡 Get one for real")}
         </div>
 
-        {mode === "designs" && (
-          <div className="sy-designs">
-            <YantraCanvas id={yant.id} size={300} />
-            <div className="sy-picker">
-              {YANTRAS.map((y, i) => (
-                <button
-                  key={y.id}
-                  className={`sy-thumb${i === yi ? " on" : ""}`}
-                  onClick={() => setYi(i)}
-                  aria-label={y.name}
-                  title={y.name}
-                >
-                  <YantraCanvas id={y.id} size={58} thumb />
-                </button>
-              ))}
-            </div>
-            <div className="sy-info">
-              <div className="sy-info-head">
-                <span className="khmer">{yant.khmer}</span> <b>{yant.name}</b>
-              </div>
-              <div className="sy-en">{yant.english}</div>
-              <p className="sy-desc">{yant.meaning}</p>
-              <p className="sy-place">📍 Traditionally placed: {yant.placement}</p>
-            </div>
-            <button className="sy-try" onClick={() => setTryOn(true)}>🤳 Preview it on my skin</button>
-          </div>
-        )}
+        {mode === "book" && <YantraBook />}
+        {mode === "tryon" && <YantraTryOn />}
 
         {mode === "about" && (
           <div className="sy-about">
@@ -91,7 +64,7 @@ export function SakYantView({ onBackToMap }: { onBackToMap: () => void }) {
             ))}
             <div className="sy-card sy-precepts">
               <div className="sy-info-head"><span className="khmer">សីលប្រាំ</span> <b>The Five Precepts</b></div>
-              <p className="sy-desc">A yant's power is kept by living these — break them and the blessing is said to fade:</p>
+              <p className="sy-desc">These Buddhist ethical commitments are important to some Sak Yant teachers. A teacher's additional rules may differ:</p>
               <ol className="sy-plist">
                 {PRECEPTS.map((p) => (
                   <li key={p.text}><span className="khmer">{p.khmer}</span> {p.text}</li>
@@ -99,7 +72,7 @@ export function SakYantView({ onBackToMap }: { onBackToMap: () => void }) {
               </ol>
             </div>
             <p className="sy-note">
-              A respectful, community-verifiable guide — Sak Yant is sacred and its meanings vary by
+              A respectful, community-verifiable guide Sak Yant is sacred and its meanings vary by
               lineage. Confirm with a Khmer master.
             </p>
           </div>
@@ -125,41 +98,17 @@ export function SakYantView({ onBackToMap }: { onBackToMap: () => void }) {
               </ul>
             ) : (
               <p className="sy-note">
-                A directory of vetted masters is being gathered with the Federation and the Khmer
-                community. Are you a master or studio? Help build it — see the contributor board.
+                No verified practitioner directory is available yet. This external link does not imply a partnership with the Federation.
               </p>
             )}
             <p className="sy-note">
-              CamboVerse does not sell tattoos or take a fee — this is a bridge to Cambodia's living
+              CamboVerse does not sell tattoos or take a fee this is a bridge to Cambodia's living
               practitioners, so the tradition (and the artists) are supported at the source.
             </p>
           </div>
         )}
       </div>
 
-      {tryOn && <SakYantTryOn yantraId={yant.id} onClose={() => setTryOn(false)} />}
     </div>
   );
-}
-
-/** Draws a yant to a canvas at logical `size` px. `thumb` uses lighter framing. */
-function YantraCanvas({ id, size, thumb = false }: { id: string; size: number; thumb?: boolean }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const c = ref.current;
-    if (!c) return;
-    const ctx = c.getContext("2d");
-    if (!ctx) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    c.width = size * dpr;
-    c.height = size * dpr;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = thumb ? "#efe3c8" : "#f2e7cf";
-    ctx.fillRect(0, 0, size, size);
-    ctx.save();
-    ctx.translate(size / 2, size / 2 + size * 0.04);
-    drawYantra(ctx, id, size * (thumb ? 0.96 : 0.92), INK);
-    ctx.restore();
-  }, [id, size, thumb]);
-  return <canvas ref={ref} className={thumb ? "yant-canvas thumb" : "yant-canvas"} style={{ width: size, height: size }} />;
 }

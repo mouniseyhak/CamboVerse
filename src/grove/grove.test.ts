@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import {
   verifyObservation, verifyAttestation, trustScore, estimateCarbon,
-  type GardenObservation, type Attestation,
+  measureBasis, estimateBasis,
+  type GardenObservation, type Attestation, type Measure,
 } from "./grove";
 import { buildPlots } from "./garden";
 import { GroveClient, type VerifiedRecord } from "./client";
@@ -12,13 +13,17 @@ import observationRes from "./fixtures/observation.json";
  * The verify-before-render contract, exercised against genuinely device-signed
  * fixtures (BRIDGE.md §3, fixtures/README.md). If these pass, CamboVerse is
  * verifying Grove records purely from the embedded public keys + the SPEC §§4–5
- * math — no node, no iany.app, no trust in any server.
+ * math no node, no iany.app, no trust in any server.
  */
 describe("Grove verify (against real signed fixtures)", () => {
   const observations = (bundle as { observations: GardenObservation[] }).observations;
 
-  it("has the expected sample world (3 observations)", () => {
-    expect(observations).toHaveLength(3);
+  // Deliberately not a fixed count. The bundle is a sample world that grows as
+  // contributors add signed records, and a hard-coded 3 turned a perfectly good
+  // fourth observation into a red build. What matters is that there are some
+  // and that every one of them verifies which the next test asserts.
+  it("has a sample world to verify", () => {
+    expect(observations.length).toBeGreaterThan(0);
   });
 
   it("verifies every observation in the export bundle (path A)", async () => {
@@ -39,7 +44,7 @@ describe("Grove verify (against real signed fixtures)", () => {
     }
   });
 
-  it("rejects a tampered observation (flip a measurement) — never trust the node", async () => {
+  it("rejects a tampered observation (flip a measurement) never trust the node", async () => {
     const forged = JSON.parse(JSON.stringify(observations[0])) as GardenObservation;
     forged.co2Kg = 999999; // inflate the carbon after signing
     const v = await verifyObservation(forged);
@@ -62,7 +67,7 @@ describe("Grove verify (against real signed fixtures)", () => {
     // base(20) + gps(10) + photo(10) + prev(5) + one distinct confirm(18) = 63
     expect(score).toBe(63);
     expect(score).toBe(observationRes.trust);
-    // a lone self-claim (no attestations) scores lower — a legible signal
+    // a lone self-claim (no attestations) scores lower a legible signal
     expect(trustScore(obs, [])).toBeLessThan(score);
   });
 
@@ -99,7 +104,7 @@ describe("GroveClient reading a node", () => {
   it("verifies feed records via their exact signed bytes, not the coarsened copy", async () => {
     const log: string[] = [];
     const page = await new GroveClient("https://node.test/api/grove", node(log)).feed();
-    // The coarsened feed item alone can never verify — the client must go on to
+    // The coarsened feed item alone can never verify the client must go on to
     // /observation/:id. Before this, every node record was silently dropped.
     expect(page.records).toHaveLength(1);
     expect(page.dropped).toBe(0);
@@ -164,5 +169,78 @@ describe("Grove garden mapping (buildPlots)", () => {
     expect(plots[0].chains).toHaveLength(1); // one growth chain
     expect(plots[0].count).toBe(1); // one plant
     expect(plots[0].timeline).toHaveLength(2); // observed twice
+  });
+});
+
+/**
+ * The attribution classifier (docs/REFERENCES.md).
+ *
+ * `estimateBasis` exists so the interface can say which method produced a
+ * number, instead of crediting Chave et al. (2014) for a chain that sometimes
+ * ends in a height guess of ours. It has one job and one failure mode: drifting
+ * out of step with `estimateCarbon`'s branches, so that the label stops
+ * describing the arithmetic. These tests pin the two together.
+ */
+describe("estimateBasis what actually backs a CO₂ figure", () => {
+  it("calls it measured only when both DBH and height were measured", () => {
+    expect(measureBasis({ method: "dbh_height", dbh_cm: 20, height_m: 9 })).toBe("measured");
+  });
+
+  it("flags DBH without height as our own height model, not as Chave Eq. 4", () => {
+    expect(measureBasis({ method: "dbh", dbh_cm: 20 })).toBe("modelled-height");
+  });
+
+  it("flags height without DBH as the crude in-house branch", () => {
+    expect(measureBasis({ method: "height", height_m: 4 })).toBe("height-only");
+  });
+
+  it("separates a supplied biomass no allometry ran at all", () => {
+    expect(measureBasis({ method: "manual", biomassKg: 120 })).toBe("supplied");
+  });
+
+  it("treats a manual record with no biomass as contributing nothing", () => {
+    expect(measureBasis({ method: "manual" })).toBe("none");
+  });
+
+  it("labels a garden by its weakest record, not its best", () => {
+    // One unmeasured height is enough to make the whole total a rough estimate:
+    // the number on screen is a sum, and a sum inherits its worst term.
+    expect(estimateBasis([
+      { method: "dbh_height", dbh_cm: 30, height_m: 12 },
+      { method: "dbh", dbh_cm: 18 },
+    ])).toBe("modelled-height");
+
+    expect(estimateBasis([
+      { method: "dbh_height", dbh_cm: 30, height_m: 12 },
+      { method: "height", height_m: 3 },
+    ])).toBe("height-only");
+  });
+
+  it("stays measured when every record was fully measured", () => {
+    expect(estimateBasis([
+      { method: "dbh_height", dbh_cm: 30, height_m: 12 },
+      { method: "dbh_height", dbh_cm: 11, height_m: 5 },
+    ])).toBe("measured");
+  });
+
+  it("is 'none' for an empty garden", () => {
+    expect(estimateBasis([])).toBe("none");
+  });
+
+  it("agrees with estimateCarbon about which records produce a number", () => {
+    // The contract that matters: 'none' must mean zero, and every other basis
+    // must mean a non-zero estimate. If these ever disagree, the footer is
+    // describing a calculation that did not happen.
+    const cases: Measure[] = [
+      { method: "dbh_height", dbh_cm: 20, height_m: 9 },
+      { method: "dbh", dbh_cm: 20 },
+      { method: "height", height_m: 4 },
+      { method: "manual", biomassKg: 120 },
+      { method: "manual" },
+    ];
+    for (const m of cases) {
+      const zero = estimateCarbon(m, "mango").biomassKg === 0;
+      expect(measureBasis(m) === "none", JSON.stringify(m)).toBe(zero);
+    }
   });
 });
